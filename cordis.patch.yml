@@ -1,0 +1,4 @@
+# dsh-dino-run bundle patch: one client-only row.
+- insert:
+    - id: dsh-dino-run
+      name: 'dsh-dino-run'
