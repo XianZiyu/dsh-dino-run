@@ -10,9 +10,9 @@
  */
 window.__ModuleLoader__.load({
   id: 'dsh-dino-run',
-  factory() {
+  factory(require) {
     return {
-      inject: [],
+      inject: ['slots'],
       apply(ctx) {
         if (typeof window === 'undefined' || typeof document === 'undefined') return
         if (window.__DSH_DINO_RUN__) return
@@ -23,9 +23,25 @@ window.__ModuleLoader__.load({
         const EDGE_FADE = 24
         const DINO_X = 30
         const DINO_HIT_RIGHT = DINO_X + 18
-        const MIN_NOTICE_SECONDS = 0.6
         const CARD_SELECTOR = '[data-composer-card]'
         const BEST_KEY = 'dsh-dino-run/best'
+        const SETTINGS_KEY = 'dsh-dino-run/settings'
+        const THINKING_DELAYS = [0, 3, 5, 10, 15, 30]
+        const MAX_EGG_SECONDS = 86400
+        const LEGACY_EGG_TIMINGS = {
+          firstEgg: [[3, 6], [8, 18], [20, 40]],
+          eggInterval: [[5, 10], [10, 30], [30, 60]],
+          eggDuration: [[6, 9], [12, 18], [20, 30]],
+        }
+        const DIFFICULTIES = {
+          easy: { start: 160, max: 280, notice: 0.75, first: 390, gap: 350, spread: 270 },
+          normal: { start: 200, max: 360, notice: 0.6, first: 340, gap: 280, spread: 240 },
+          hard: { start: 225, max: 420, notice: 0.5, first: 285, gap: 235, spread: 185 },
+        }
+        const DEFAULT_SETTINGS = {
+          thinking: true, delay: 5, egg: true,
+          firstEgg: [8, 18], eggInterval: [10, 30], eggDuration: [12, 18], difficulty: 'normal',
+        }
         const PANEL_POS_KEY = 'dsh-dino-run/panel'
 
         const GAME_LAYOUT_INTERVAL = 80
@@ -39,10 +55,6 @@ window.__ModuleLoader__.load({
         const EGG_SCALE = 1
         const EGG_INSET = 8
         const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-        const EGG_MIN_WAIT = 10000
-        const EGG_MAX_WAIT = 30000
-        const EGG_LIFE_MIN = 9000
-        const EGG_LIFE_MAX = 15000
 
         /* ── canvases ─────────────────────────────────────────────────────── */
         const strip = document.createElement('canvas')
@@ -124,16 +136,70 @@ window.__ModuleLoader__.load({
           behavior: 'walk', behaviorUntil: 0, jumpY: 0, jumpVy: 0,
         }
         let eggTimer = 0
+        let firstEggPending = true
 
         const state = {
           phase: 'idle', // run | over
-          speed: 200,
+          speed: DIFFICULTIES.normal.start,
+          difficulty: DIFFICULTIES.normal,
           distance: 0,
           spawnPx: 340,
+          lastObstacleGap: null,
           best: readBest(),
           dino: { y: 0, previousY: 0, vy: 0, ground: true },
           obstacles: [],
           landingTime: 0,
+        }
+
+        let settings = readSettings()
+
+        function readSettings() {
+          try {
+            const saved = JSON.parse(window.localStorage.getItem(SETTINGS_KEY))
+            return {
+              thinking: typeof saved?.thinking === 'boolean' ? saved.thinking : DEFAULT_SETTINGS.thinking,
+              delay: THINKING_DELAYS.includes(saved?.delay) ? saved.delay : DEFAULT_SETTINGS.delay,
+              egg: typeof saved?.egg === 'boolean' ? saved.egg : DEFAULT_SETTINGS.egg,
+              firstEgg: readTimingRange(saved, 'firstEgg'),
+              eggInterval: readTimingRange(saved, 'eggInterval'),
+              eggDuration: readTimingRange(saved, 'eggDuration'),
+              difficulty: Object.hasOwn(DIFFICULTIES, saved?.difficulty)
+                ? saved.difficulty : DEFAULT_SETTINGS.difficulty,
+            }
+          } catch {
+            return DEFAULT_SETTINGS
+          }
+        }
+
+        function readTimingRange(saved, key) {
+          const value = saved?.[key]
+          const minimum = key === 'eggDuration' ? 1 : 0
+          if (Array.isArray(value) && value.length === 2 &&
+              value.every(seconds => Number.isInteger(seconds) && seconds >= minimum && seconds <= MAX_EGG_SECONDS) &&
+              value[0] <= value[1]) return value
+          if (Number.isInteger(value) && LEGACY_EGG_TIMINGS[key][value]) return LEGACY_EGG_TIMINGS[key][value]
+          return DEFAULT_SETTINGS[key]
+        }
+
+        function saveSettings(next) {
+          const waitKey = firstEggPending ? 'firstEgg' : 'eggInterval'
+          const rescheduleEgg = next.egg && (!settings.egg ||
+            (!eggState.active && next[waitKey] !== settings[waitKey]))
+          settings = next
+          try { window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)) } catch {}
+          if (!settings.egg) {
+            if (mode.value === 'flying') closeGame()
+            hideEgg()
+          } else if (rescheduleEgg) {
+            scheduleEgg()
+          }
+          wake()
+        }
+
+        function resetBest() {
+          try { window.localStorage.removeItem(BEST_KEY) } catch {}
+          state.best = 0
+          wake()
         }
 
         function readBest() {
@@ -252,10 +318,7 @@ window.__ModuleLoader__.load({
             eggState.jumpVy = -150
           }
         })
-        button('重置最高分', () => {
-          try { window.localStorage.removeItem(BEST_KEY) } catch (e) { /* ignore */ }
-          state.best = 0
-        })
+        button('重置最高分', resetBest)
         button('重开一局', () => {
           forceAttract = false
           if (mode.value !== 'game') startGame()
@@ -434,9 +497,11 @@ window.__ModuleLoader__.load({
           hud.hidden = true
           state.phase = 'run'
           state.landingTime = 0
-          state.speed = 200
+          state.difficulty = DIFFICULTIES[settings.difficulty]
+          state.speed = state.difficulty.start
           state.distance = 0
-          state.spawnPx = 340
+          state.spawnPx = state.difficulty.first
+          state.lastObstacleGap = null
           state.obstacles = []
           state.dino.y = 0
           state.dino.previousY = 0
@@ -487,7 +552,7 @@ window.__ModuleLoader__.load({
           state.dino.previousY = 0
           state.dino.vy = 0
           state.dino.ground = true
-          scheduleEgg(5000 + Math.random() * 7000)
+          scheduleEgg()
         }
 
         function jump() {
@@ -507,7 +572,7 @@ window.__ModuleLoader__.load({
 
         function onKey(event) {
           if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-          if (panelOpen && event.key === 'Escape') {
+          if (panelOpen && panel.contains(event.target) && event.key === 'Escape') {
             event.preventDefault()
             togglePanel(false)
             return
@@ -527,12 +592,24 @@ window.__ModuleLoader__.load({
             startGame()
             return
           }
-          if (mode.value !== 'game') return
+          if (mode.value !== 'game' || document.activeElement !== strip || event.target !== strip) return
           if (key === 'Escape') { event.preventDefault(); closeGame(); return }
           if (!hit) return
-          if (typingInHost()) return
           event.preventDefault()
           if (!event.repeat) jump()
+        }
+
+        function pickObstacleGap({ gap: min, spread }, previous) {
+          if (previous === null) return min + Math.floor(Math.random() * (spread + 1))
+
+          // Draw from both sides of the previous gap, skipping similar lengths.
+          const difference = Math.ceil(spread / 5)
+          const max = min + spread
+          const shorterCount = Math.max(0, previous - difference - min + 1)
+          const longerStart = previous + difference
+          const longerCount = Math.max(0, max - longerStart + 1)
+          const index = Math.floor(Math.random() * (shorterCount + longerCount))
+          return index < shorterCount ? min + index : longerStart + index - shorterCount
         }
 
         function spawnObstacle() {
@@ -545,7 +622,9 @@ window.__ModuleLoader__.load({
             [0, Math.floor(h * 0.35), 3, Math.floor(h * 0.45)],
             [w - 3, Math.floor(h * 0.2), 3, Math.floor(h * 0.5)],
           ] })
-          state.spawnPx = 280 + Math.round(Math.random() * 240)
+          const gap = pickObstacleGap(state.difficulty, state.lastObstacleGap)
+          state.lastObstacleGap = gap
+          state.spawnPx += gap
         }
 
         function stepGame(dt) {
@@ -553,7 +632,8 @@ window.__ModuleLoader__.load({
 
           // Count the warning window from the inner edge of the fade to the dinosaur.
           const visibleApproach = cssW - EDGE_FADE - DINO_HIT_RIGHT
-          state.speed = Math.min(200 + state.distance / 40, 360, visibleApproach / MIN_NOTICE_SECONDS)
+          const { start, max, notice } = state.difficulty
+          state.speed = Math.min(start + state.distance / 40, max, visibleApproach / notice)
           state.distance += state.speed * dt
           state.landingTime = Math.max(0, state.landingTime - dt)
 
@@ -669,7 +749,8 @@ window.__ModuleLoader__.load({
 
           const meters = Math.floor(state.distance / 12)
           if (state.phase === 'run') {
-            showHud(String(meters).padStart(4, '0') + ' 米', 'Esc 退出')
+            const focused = document.activeElement === strip
+            showHud(String(meters).padStart(4, '0') + ' 米', focused ? 'Esc 退出' : '已暂停 · 点击跑道继续')
           } else {
             showHud('本局 ' + meters + ' 米 · 空格重来', '最高 ' + state.best + ' 米 · Esc 退出')
           }
@@ -713,7 +794,7 @@ window.__ModuleLoader__.load({
           strip.tabIndex = -1
           mode.value = 'egg'
           strip.style.display = 'none'
-          scheduleEgg(3000 + Math.random() * 6000)
+          scheduleEgg()
         }
 
         /* ── wandering easter egg ─────────────────────────────────────────── */
@@ -744,14 +825,19 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function scheduleEgg(delay) {
-          if (disposed || mode.value !== 'egg' || thinkingSince !== null) return
+        function eggTiming(key) {
+          const [min, max] = settings[key]
+          return (min + Math.random() * (max - min)) * 1000
+        }
+
+        function scheduleEgg(delay = eggTiming(firstEggPending ? 'firstEgg' : 'eggInterval')) {
+          if (disposed || !settings.egg || mode.value !== 'egg' || thinkingSince !== null) return
           if (eggTimer) window.clearTimeout(eggTimer)
-          eggTimer = window.setTimeout(spawnEgg, delay == null ? (EGG_MIN_WAIT + Math.random() * (EGG_MAX_WAIT - EGG_MIN_WAIT)) : delay)
+          eggTimer = window.setTimeout(spawnEgg, delay)
         }
 
         function spawnEgg() {
-          if (disposed || mode.value !== 'egg') return
+          if (disposed || !settings.egg || mode.value !== 'egg') return
           checkThinking(window.performance.now())
           if (thinkingSince !== null) return
           window.clearTimeout(eggTimer)
@@ -760,6 +846,7 @@ window.__ModuleLoader__.load({
           const vh = window.innerHeight
           if (vw < 320 || vh < 240) { scheduleEgg(15000); return }
           eggState.active = true
+          firstEggPending = false
           eggState.entering = true
           // walk in from beyond one side, invisible before it crosses the edge
           const fromLeft = Math.random() < 0.5
@@ -771,7 +858,7 @@ window.__ModuleLoader__.load({
           eggState.behaviorUntil = 0
           eggState.jumpY = 0
           eggState.jumpVy = 0
-          eggState.until = window.performance.now() + 3000 + EGG_LIFE_MIN + Math.random() * (EGG_LIFE_MAX - EGG_LIFE_MIN)
+          eggState.until = window.performance.now() + eggTiming('eggDuration')
           egg.style.opacity = '1'
           egg.style.transform = 'translate3d(' + Math.round(eggState.x) + 'px,' + eggState.y + 'px,0)'
           egg.style.display = 'block'
@@ -908,8 +995,9 @@ window.__ModuleLoader__.load({
           raf = 0
           if (document.hidden) return
           if (ts >= nextThinkingCheck) checkThinking(ts)
-          const animating = mode.value === 'flying' || eggState.active ||
-            (mode.value === 'game' && state.phase === 'run')
+          const playing = mode.value === 'game' && state.phase === 'run' &&
+            document.activeElement === strip
+          const animating = mode.value === 'flying' || eggState.active || playing
           if (animating) raf = window.requestAnimationFrame(loop)
           else idleTimer = window.setTimeout(wake, 100)
           const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0
@@ -923,16 +1011,20 @@ window.__ModuleLoader__.load({
             }
             if (!gameVisible) return
             // Limit catch-up after a slow frame, then interpolate between physics steps.
-            acc += Math.min(dt, MAX_GAME_FRAME)
-            while (acc >= STEP) {
-              stepGame(STEP)
-              acc -= STEP
+            if (playing) {
+              acc += Math.min(dt, MAX_GAME_FRAME)
+              while (acc >= STEP) {
+                stepGame(STEP)
+                acc -= STEP
+              }
             }
             renderGame(state.phase === 'run' ? acc / STEP : 1)
           } else if (mode.value === 'flying') {
             stepFlight(dt)
           } else {
-            if (forceAttract || (thinkingSince !== null && ts - thinkingSince >= 5000)) {
+            const showThinkingDino = settings.thinking && thinkingSince !== null &&
+              ts - thinkingSince >= settings.delay * 1000
+            if (forceAttract || showThinkingDino) {
               if (mode.value !== 'attract') enterAttract()
               renderAttract()
             } else {
@@ -948,7 +1040,7 @@ window.__ModuleLoader__.load({
           if (!disposed && !document.hidden && !raf) raf = window.requestAnimationFrame(loop)
         }
 
-        function onFocus() {
+        function onStripFocusChange() {
           lastTs = 0
           wake()
         }
@@ -987,6 +1079,103 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           startGame()
         }
+        function registerSettings() {
+          if (!ctx.slots) return
+          const { createElement: h, useState } = require('react')
+          const { Button, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+          const rowStyle = {
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            flexWrap: 'wrap', gap: '8px 16px', padding: '16px 0',
+            borderBottom: '1px solid var(--dsw-alias-border-l2, #ddd)',
+          }
+          const secondaryStyle = {
+            color: 'var(--dsw-alias-label-tertiary, #777)', fontSize: '13px',
+          }
+
+          function DinoSettings() {
+            const chinese = document.documentElement.lang.toLowerCase().startsWith('zh')
+            const t = (zh, en) => chinese ? zh : en
+            const [preferences, setPreferences] = useState(() => settings)
+            const [best, setBest] = useState(() => state.best)
+            const update = (key, value) => {
+              saveSettings({ ...settings, [key]: value })
+              setPreferences(settings)
+            }
+            const row = (title, detail, control) => h('div', { style: rowStyle },
+              h('div', null, h('div', null, title), h('div', { style: secondaryStyle }, detail)),
+              control)
+            const select = (label, value, onChange, options, disabled = false) => h('select', {
+              'aria-label': label, disabled, value, onChange: event => onChange(event.currentTarget.value),
+              style: { font: 'inherit', color: 'inherit', background: 'var(--dsw-specific-menu, Canvas)',
+                border: '1px solid var(--dsw-alias-border-l2, #ddd)', borderRadius: '6px', padding: '5px 8px' },
+            }, options.map(([key, text]) => h('option', { key, value: key }, text)))
+            const timingRow = (key, title, detail) => {
+              const [min, max] = preferences[key]
+              const minimum = key === 'eggDuration' ? 1 : 0
+              const input = (index, value, label) => h('input', {
+                key: index + ':' + value, type: 'number', 'aria-label': title + ' · ' + label,
+                defaultValue: value, min: minimum, max: MAX_EGG_SECONDS, step: 1, disabled: !preferences.egg,
+                style: { width: '5.5em', font: 'inherit', color: 'inherit',
+                  background: 'var(--dsw-specific-menu, Canvas)', border: '1px solid var(--dsw-alias-border-l2, #ddd)',
+                  borderRadius: '6px', padding: '5px 8px' },
+                onKeyDown: event => {
+                  if (event.key === 'Enter') event.currentTarget.blur()
+                },
+                onBlur: event => {
+                  const field = event.currentTarget
+                  const typed = field.valueAsNumber
+                  const seconds = Number.isFinite(typed)
+                    ? Math.min(MAX_EGG_SECONDS, Math.max(minimum, Math.round(typed))) : value
+                  field.value = String(seconds)
+                  if (seconds === value) return
+                  const [currentMin, currentMax] = settings[key]
+                  update(key, index === 0
+                    ? [seconds, Math.max(seconds, currentMax)]
+                    : [Math.min(currentMin, seconds), seconds])
+                },
+              })
+              return row(title, detail, h('div', {
+                style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' },
+              }, input(0, min, t('最短', 'Minimum')), h('span', { 'aria-hidden': 'true' }, '–'),
+              input(1, max, t('最长', 'Maximum')), h('span', { style: secondaryStyle }, t('秒', 'sec'))))
+            }
+            const difficultyLabel = t('游戏难度', 'Difficulty')
+            const thinkingLabel = t('思索时显示小恐龙', 'Show Dino while thinking')
+            const delayLabel = t('登场等待时间', 'Appearance delay')
+            const eggLabel = t('底部彩蛋', 'Wandering Dino')
+            return h('section', { 'aria-label': 'DeepSeek Dino' },
+              h('h2', { style: { fontSize: '18px', margin: '0 0 8px' } }, 'DeepSeek Dino'),
+              row(thinkingLabel, t('在输入框上方显示跑酷入口。', 'Show the game above the composer.'),
+                h(Switch, { label: thinkingLabel, checked: preferences.thinking,
+                  onChange: value => update('thinking', value) })),
+              row(delayLabel, t('从深度思索开始计时。', 'Measured from the start of deep thinking.'),
+                select(delayLabel, preferences.delay, value => update('delay', Number(value)),
+                  THINKING_DELAYS.map(seconds => [seconds,
+                    seconds === 0 ? t('立即', 'Immediately') : t(seconds + ' 秒', seconds + ' sec')]),
+                  !preferences.thinking)),
+              row(difficultyLabel, t('调整速度和障碍间距，下一局生效。', 'Changes speed and obstacle spacing for the next run.'),
+                select(difficultyLabel, preferences.difficulty, value => update('difficulty', value), [
+                  ['easy', t('简单', 'Easy')], ['normal', t('普通', 'Normal')], ['hard', t('困难', 'Hard')],
+                ])),
+              row(eggLabel, t('空闲时偶尔在窗口底部出现。', 'Dino sometimes appears at the bottom when idle.'),
+                h(Switch, { label: eggLabel, checked: preferences.egg,
+                  onChange: value => update('egg', value) })),
+              timingRow('firstEgg', t('彩蛋首次等待', 'First appearance'),
+                t('启动后第一次出现的随机等待范围。', 'Random wait before the first idle appearance.')),
+              timingRow('eggInterval', t('彩蛋出现间隔', 'Appearance interval'),
+                t('彩蛋消失或退出游戏后，等待下一次出现。', 'Random wait after Dino disappears or a game closes.')),
+              timingRow('eggDuration', t('彩蛋停留时间', 'Appearance duration'),
+                t('从下一次彩蛋登场起生效。', 'Applies when Dino next appears.')),
+              row(t('最高分', 'Best score'), t(best + ' 米', best + ' m'),
+                h(Button, { variant: 'outline', size: 'sm', disabled: best === 0,
+                  onClick: () => { resetBest(); setBest(0) } }, t('重置最高分', 'Reset best score'))))
+          }
+
+          ctx.slots.inject('settings.section', () => ctx.slots.register(
+            { name: 'settings.section', id: 'dsh-dino-run', order: 100, label: 'DeepSeek Dino' },
+            DinoSettings))
+        }
+
         const themeObserver = new MutationObserver(() => { colors = readColors() })
 
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
@@ -995,7 +1184,8 @@ window.__ModuleLoader__.load({
         egg.addEventListener('click', onEggClick)
         document.addEventListener('visibilitychange', onVisibility)
         window.addEventListener('resize', onViewportResize)
-        strip.addEventListener('focus', onFocus)
+        strip.addEventListener('focus', onStripFocusChange)
+        strip.addEventListener('blur', onStripFocusChange)
         egg.addEventListener('contextmenu', onEggContext)
         strip.addEventListener('contextmenu', onStripContext)
         document.head.appendChild(panelStyle)
@@ -1006,8 +1196,9 @@ window.__ModuleLoader__.load({
         document.body.appendChild(strip)
         document.body.appendChild(hud)
         window.__DSH_DINO_RUN__ = true
-        scheduleEgg(8000 + Math.random() * 10000)
+        scheduleEgg()
         raf = window.requestAnimationFrame(loop)
+        registerSettings()
 
         const dispose = () => {
           disposed = true
@@ -1016,7 +1207,8 @@ window.__ModuleLoader__.load({
           window.clearTimeout(idleTimer)
           document.removeEventListener('visibilitychange', onVisibility)
           window.removeEventListener('resize', onViewportResize)
-          strip.removeEventListener('focus', onFocus)
+          strip.removeEventListener('focus', onStripFocusChange)
+          strip.removeEventListener('blur', onStripFocusChange)
           window.__DSH_DINO_RUN__ = false
           if (raf) window.cancelAnimationFrame(raf)
           if (eggTimer) window.clearTimeout(eggTimer)
