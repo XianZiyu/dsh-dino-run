@@ -26,14 +26,14 @@ dsh plugin --profile web add github:XianZiyu/dsh-dino-run
 
 ## Play
 
-By default, the entry appears above the composer after about five seconds of deep thinking. Click **点击开始** (Click to start) to begin.
+By default, the entry appears above the composer after about five seconds of deep thinking. Select **Play** to begin.
 
 | Action | How |
 | --- | --- |
-| Jump | Press Space, ↑, or W |
+| Jump | Press Space, ↑, or W, or tap the track on a touchscreen |
 | Pause and resume | Switch focus to the composer or another control to pause, then click the track to resume |
 | Restart | After the run ends, press Space or click the track |
-| Exit | Press Esc when the track has focus |
+| Exit | Press Esc when the track has focus, or tap **Exit** on a touchscreen |
 
 A collision counts when the dinosaur's solid pixels overlap the cactus. Obstacle spacing varies, and the results show your distance and best score.
 
