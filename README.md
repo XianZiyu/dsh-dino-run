@@ -1,5 +1,7 @@
 # DeepSeek Dino
 
+**简体中文** · [English](README.en.md)
+
 在 DeepSeek Harness 的输入框上方玩一局像素跑酷。灵感来自 Chrome 离线小恐龙游戏，跳过仙人掌，挑战自己的最高分。
 
 [下载发布包](https://github.com/XianZiyu/dsh-dino-run/releases/latest) · [报告问题](https://github.com/XianZiyu/dsh-dino-run/issues)
