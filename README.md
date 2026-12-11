@@ -14,6 +14,8 @@
 
 ```sh
 dsh plugin --profile desktop add github:XianZiyu/dsh-dino-run
+# Web profile
+dsh plugin --profile web add github:XianZiyu/dsh-dino-run
 ```
 
 **安装已发布版本。** 到 [GitHub Releases](https://github.com/XianZiyu/dsh-dino-run/releases) 下载 `dsh-dino-run-*.tgz`，在「添加插件」中填入文件的本地绝对路径。设置页和失焦暂停功能从 `v0.1.1` 起提供。
@@ -59,3 +61,7 @@ dsh plugin --profile desktop add github:XianZiyu/dsh-dino-run
 ## 许可证
 
 [MIT](https://github.com/XianZiyu/dsh-dino-run/blob/main/LICENSE)
+
+## 收录声明
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
