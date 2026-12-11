@@ -46,7 +46,8 @@ window.__ModuleLoader__.load({
 
         const GAME_LAYOUT_INTERVAL = 80
         const STEP = 1 / 120
-        const MAX_GAME_FRAME = 1 / 30
+        // Keep short slow frames at real-time speed, while bounding catch-up work.
+        const MAX_GAME_FRAME = 0.1
         const GRAVITY = 1750
         const JUMP_V = -340
 
@@ -55,6 +56,9 @@ window.__ModuleLoader__.load({
         const EGG_SCALE = 1
         const EGG_INSET = 8
         const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+        const coarsePointer = window.matchMedia?.('(pointer: coarse)')
+        let chinese = true
+        const t = (zh, en) => chinese ? zh : en
 
         /* ── canvases ─────────────────────────────────────────────────────── */
         const strip = document.createElement('canvas')
@@ -70,7 +74,7 @@ window.__ModuleLoader__.load({
         strip.style.maskImage = 'linear-gradient(to right, transparent, black ' + EDGE_FADE +
           'px, black calc(100% - ' + EDGE_FADE + 'px), transparent)'
         strip.tabIndex = -1
-        strip.setAttribute('aria-label', '恐龙跑酷，空格或上方向键跳跃，Esc 退出')
+
         const hud = document.createElement('div')
         hud.setAttribute('data-dsh-dino-run', 'hud')
         hud.hidden = true
@@ -87,13 +91,21 @@ window.__ModuleLoader__.load({
         hudRight.style.cssText = 'position:absolute;line-height:1.35'
         const startButton = document.createElement('button')
         startButton.type = 'button'
-        startButton.textContent = '点击开始'
-        startButton.style.cssText = 'background:none;border:0;padding:0;font:inherit;color:inherit;pointer-events:auto;cursor:pointer'
+        const hudButtonStyle = 'background:none;border:0;padding:0;font:inherit;color:inherit;pointer-events:auto;cursor:pointer'
+        startButton.style.cssText = hudButtonStyle
         startButton.addEventListener('click', () => {
           if (mode.value === 'attract') startGame()
         })
         const hudLeftText = document.createElement('span')
         hudLeft.append(startButton, hudLeftText)
+        const hudRightText = document.createElement('span')
+        const exitButton = document.createElement('button')
+        exitButton.type = 'button'
+        exitButton.hidden = true
+        exitButton.style.cssText = hudButtonStyle
+        exitButton.addEventListener('pointerdown', event => event.preventDefault())
+        exitButton.addEventListener('click', () => { if (mode.value === 'game') closeGame() })
+        hudRight.append(hudRightText, exitButton)
         hud.append(hudLeft, hudRight)
 
         const egg = document.createElement('canvas')
@@ -109,7 +121,14 @@ window.__ModuleLoader__.load({
 
         egg.tabIndex = 0
         egg.setAttribute('role', 'button')
-        egg.setAttribute('aria-label', '开始恐龙跑酷')
+        function updateLanguage() {
+          chinese = document.documentElement.lang.toLowerCase().startsWith('zh')
+          startButton.textContent = t('点击开始', 'Play')
+          exitButton.textContent = t('退出', 'Exit')
+          egg.setAttribute('aria-label', t('开始恐龙跑酷', 'Start Dino Run'))
+          strip.setAttribute('aria-label', t('恐龙跑酷，轻点或按空格跳跃，按 Esc 或点击退出', 'Dino Run. Tap or press Space to jump. Press Escape or use Exit to leave.'))
+        }
+        updateLanguage()
         const g = strip.getContext('2d')
         const ge = egg.getContext('2d')
         if (!g || !ge) return
@@ -129,8 +148,11 @@ window.__ModuleLoader__.load({
         let lastTop = NaN
         let nextGameLayout = 0
         let gameVisible = false
+        let needsPaint = true
+        let hudLayout = ''
+        let touchControls = false
 
-        const mode = { value: 'egg' } // egg | flying | game
+        const mode = { value: 'egg' } // egg | attract | flying | game
         const eggState = {
           active: false, entering: false, x: 0, y: 0, dir: 1, until: 0, phase: 0,
           behavior: 'walk', behaviorUntil: 0, jumpY: 0, jumpVy: 0,
@@ -186,6 +208,8 @@ window.__ModuleLoader__.load({
           const rescheduleEgg = next.egg && (!settings.egg ||
             (!eggState.active && next[waitKey] !== settings[waitKey]))
           settings = next
+          nextThinkingCheck = 0
+          if (!settings.egg && !settings.thinking) thinkingSince = null
           try { window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)) } catch {}
           if (!settings.egg) {
             if (mode.value === 'flying') closeGame()
@@ -479,8 +503,13 @@ window.__ModuleLoader__.load({
           }
           const { width: w, left, top } = stripBounds(r)
           placeHud(r, left, top, w)
-          if (strip.style.display !== 'block') strip.style.display = 'block'
-          if (Math.abs(cssW - w) > 0.5) {
+          if (strip.style.display !== 'block') {
+            strip.style.display = 'block'
+            needsPaint = true
+          }
+          const nextDpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
+          if (cssW !== w || dpr !== nextDpr) {
+            needsPaint = true
             cssW = w
             strip.style.width = w + 'px'
             resizeStrip()
@@ -519,6 +548,7 @@ window.__ModuleLoader__.load({
           if (document.activeElement !== strip && document.activeElement !== egg && document.activeElement !== document.body) {
             returnFocus = document.activeElement
           }
+          touchControls = coarsePointer?.matches === true
           strip.tabIndex = 0
           resetGame()
           if (landed) state.landingTime = 0.075
@@ -708,6 +738,9 @@ window.__ModuleLoader__.load({
         function placeHud(card, left, top, width) {
           const leftSpace = left - Math.max(0, card.left) - 8
           const rightSpace = Math.min(window.innerWidth, card.right) - left - width - 8
+          const layout = [left, top, width, leftSpace, rightSpace].join(':')
+          if (layout === hudLayout) return
+          hudLayout = layout
           const compact = Math.min(leftSpace, rightSpace) < 60
           hud.style.left = left + 'px'
           hud.style.top = (compact ? top + 5 : top + GROUND - 3) + 'px'
@@ -725,12 +758,15 @@ window.__ModuleLoader__.load({
 
         function showHud(left, right, canStart = false) {
           if (hudLeftText.textContent !== left) hudLeftText.textContent = left
-          if (hudRight.textContent !== right) hudRight.textContent = right
-          startButton.hidden = !canStart
-          hud.hidden = false
+          if (hudRightText.textContent !== right) hudRightText.textContent = right
+          if (startButton.hidden === canStart) startButton.hidden = !canStart
+          const showExit = mode.value === 'game' && touchControls
+          if (exitButton.hidden === showExit) exitButton.hidden = !showExit
+          if (hud.hidden) hud.hidden = false
         }
 
         function renderGame(interpolation = 1) {
+          needsPaint = false
           g.clearRect(0, 0, cssW, STRIP_H)
 
           g.fillStyle = colors.line
@@ -748,11 +784,16 @@ window.__ModuleLoader__.load({
           dino(g, DINO_X, GROUND - 20 + drawY, step, colors.fg, 1, 1)
 
           const meters = Math.floor(state.distance / 12)
+          const unit = t(' 米', ' m')
+          const exit = touchControls ? '' : t('Esc 退出', 'Esc to exit')
           if (state.phase === 'run') {
             const focused = document.activeElement === strip
-            showHud(String(meters).padStart(4, '0') + ' 米', focused ? 'Esc 退出' : '已暂停 · 点击跑道继续')
+            const status = focused ? exit : t('已暂停 · 点击继续', 'Paused · Tap or click to resume')
+            showHud(String(meters).padStart(4, '0') + unit, status)
           } else {
-            showHud('本局 ' + meters + ' 米 · 空格重来', '最高 ' + state.best + ' 米 · Esc 退出')
+            const retry = touchControls ? t('轻点重来', 'Tap to retry') : t('空格重来', 'Space to retry')
+            const best = t('最高 ', 'Best ') + state.best + unit
+            showHud(t('本局 ', 'Run ') + meters + unit + ' · ' + retry, best + (exit ? ' · ' + exit : ' · '))
           }
         }
 
@@ -764,13 +805,14 @@ window.__ModuleLoader__.load({
 
         function renderAttract() {
           const appearing = strip.style.display === 'none'
-          if (!placeStrip()) return
+          if (!placeStrip() || !needsPaint) return
+          needsPaint = false
           g.clearRect(0, 0, cssW, STRIP_H)
           g.fillStyle = colors.line
           g.fillRect(0, GROUND, cssW, 1)
           g.fillStyle = colors.fg
           dino(g, DINO_X, GROUND - 20, 'stand', colors.fg, 1, 1)
-          showHud('', '最高 ' + state.best + ' 米', true)
+          showHud('', t('最高 ', 'Best ') + state.best + t(' 米', ' m'), true)
           if (appearing && !reducedMotion?.matches) {
             cancelEntrance()
             entrance = [strip, hud].map(element => element.animate([
@@ -994,13 +1036,14 @@ window.__ModuleLoader__.load({
           if (disposed) return
           raf = 0
           if (document.hidden) return
-          if (ts >= nextThinkingCheck) checkThinking(ts)
+          const watchThinking = settings.thinking || settings.egg
+          if (watchThinking && ts >= nextThinkingCheck) checkThinking(ts)
           const playing = mode.value === 'game' && state.phase === 'run' &&
             document.activeElement === strip
           const animating = mode.value === 'flying' || eggState.active || playing
           if (animating) raf = window.requestAnimationFrame(loop)
-          else idleTimer = window.setTimeout(wake, 100)
-          const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0
+          else if (watchThinking || forceAttract || mode.value === 'game') idleTimer = window.setTimeout(scheduleFrame, 100)
+          const dt = lastTs ? (ts - lastTs) / 1000 : 0
           lastTs = ts
 
           if (mode.value === 'game') {
@@ -1018,9 +1061,9 @@ window.__ModuleLoader__.load({
                 acc -= STEP
               }
             }
-            renderGame(state.phase === 'run' ? acc / STEP : 1)
+            if (playing || needsPaint) renderGame(state.phase === 'run' ? acc / STEP : 1)
           } else if (mode.value === 'flying') {
-            stepFlight(dt)
+            stepFlight(Math.min(dt, 0.05))
           } else {
             const showThinkingDino = settings.thinking && thinkingSince !== null &&
               ts - thinkingSince >= settings.delay * 1000
@@ -1029,12 +1072,17 @@ window.__ModuleLoader__.load({
               renderAttract()
             } else {
               if (mode.value === 'attract') leaveAttract()
-              stepEgg(dt)
+              stepEgg(Math.min(dt, 0.05))
             }
           }
         }
 
         function wake() {
+          needsPaint = true
+          scheduleFrame()
+        }
+
+        function scheduleFrame() {
           window.clearTimeout(idleTimer)
           idleTimer = 0
           if (!disposed && !document.hidden && !raf) raf = window.requestAnimationFrame(loop)
@@ -1047,6 +1095,7 @@ window.__ModuleLoader__.load({
 
         function onViewportResize() {
           nextGameLayout = 0
+          resizeEgg()
           wake()
         }
 
@@ -1070,14 +1119,25 @@ window.__ModuleLoader__.load({
           if (event.button !== 0 || !event.isPrimary) return
           if (mode.value === 'game') {
             event.preventDefault()
+            const alreadyFocused = document.activeElement === strip
+            if (event.pointerType === 'touch') touchControls = true
             strip.focus({ preventScroll: true })
-            if (state.phase === 'over') resetGame()
+            if (state.phase === 'over') {
+              resetGame()
+              wake()
+            } else if (event.pointerType === 'touch' && alreadyFocused) {
+              jump()
+            }
             return
           }
           if (mode.value !== 'attract') return
           event.preventDefault()
           event.stopPropagation()
           startGame()
+          if (event.pointerType === 'touch') {
+            touchControls = true
+            wake()
+          }
         }
         function registerSettings() {
           if (!ctx.slots) return
@@ -1093,8 +1153,6 @@ window.__ModuleLoader__.load({
           }
 
           function DinoSettings() {
-            const chinese = document.documentElement.lang.toLowerCase().startsWith('zh')
-            const t = (zh, en) => chinese ? zh : en
             const [preferences, setPreferences] = useState(() => settings)
             const [best, setBest] = useState(() => state.best)
             const update = (key, value) => {
@@ -1176,9 +1234,13 @@ window.__ModuleLoader__.load({
             DinoSettings))
         }
 
-        const themeObserver = new MutationObserver(() => { colors = readColors() })
+        const themeObserver = new MutationObserver(records => {
+          if (records.some(record => record.attributeName === 'lang')) updateLanguage()
+          if (records.some(record => record.attributeName !== 'lang')) colors = readColors()
+          wake()
+        })
 
-        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'lang'] })
         window.addEventListener('keydown', onKey, true)
         strip.addEventListener('pointerdown', onPointer)
         egg.addEventListener('click', onEggClick)
