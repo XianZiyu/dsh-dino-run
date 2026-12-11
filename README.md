@@ -16,7 +16,7 @@
 dsh plugin --profile desktop add github:XianZiyu/dsh-dino-run
 ```
 
-**安装已发布版本。** 到 [GitHub Releases](https://github.com/XianZiyu/dsh-dino-run/releases) 下载 `dsh-dino-run-*.tgz`，在「添加插件」中填入文件的本地绝对路径。当前发布包 `v0.1.0` 是首发版。下文的设置页和失焦暂停功能请使用当前源码。
+**安装已发布版本。** 到 [GitHub Releases](https://github.com/XianZiyu/dsh-dino-run/releases) 下载 `dsh-dino-run-*.tgz`，在「添加插件」中填入文件的本地绝对路径。设置页和失焦暂停功能从 `v0.1.1` 起提供。
 
 ## 怎么玩
 
@@ -48,7 +48,7 @@ dsh plugin --profile desktop add github:XianZiyu/dsh-dino-run
 
 - **没看到「点击开始」**。确认插件已启用，且当前会话显示「深度求索中」并达到设定的等待时间。深度思索提前结束时，本轮入口会取消。
 - **按空格没有跳跃**。先点击跑道，让游戏获得焦点。焦点在输入框或设置控件时，按键会交给宿主。
-- **找不到设置页**。如果装的是首发版 `v0.1.0`，请按上面的源码安装方式更新。
+- **找不到设置页**。如果装的是首发版 `v0.1.0`，请更新到 `v0.1.1` 或更高版本。
 
 ## 兼容性与数据
 
